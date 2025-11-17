@@ -41,6 +41,5 @@ trc20_addresses_*.txt
 
 # Dependencies (should be installed via vcpkg or git submodule)
 vcpkg-master/
-secp256k1-master/
 third_party/
 

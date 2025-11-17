@@ -2,6 +2,8 @@
 
 波场（TRON）TRC20 地址生成器，利用 GPU 进行加速。代码开源，安全可靠 🔥
 
+> 📖 [English Documentation](README_EN.md) | 中文文档
+
 ## ✨ 功能特性
 
 - 🚀 **GPU 加速**：使用 OpenCL 进行高性能地址生成，支持 NVIDIA/AMD/Intel GPU
@@ -24,7 +26,7 @@
 - ✅ 已修复安全漏洞，使用系统加密安全随机数生成器
 - ✅ 集成 libsecp256k1，确保地址符合 TRON 网络标准
 - ⚠️ 建议对生成的地址进行多签后再使用，多签后的地址可保证 100% 安全
-- ⚠️ 妥善保管私钥，不要泄露给任何人
+- ⚠️ **妥善保管私钥，不要泄露给任何人!!!!!!!!!!**
 
 ## 📋 编译要求
 
@@ -305,7 +307,8 @@ trc20tools/
 ├── kernel/                 # OpenCL 内核文件
 │   └── vanity.cl          # GPU 加速内核
 ├── CMakeLists.txt         # CMake 构建配置
-├── README.md              # 项目说明文档
+├── README.md              # 项目说明文档（中文）
+├── README_EN.md           # 项目说明文档（英文）
 ├── CUSTOM_ADDRESS_GUIDE.md # 自定义地址生成指南
 └── VERIFY_ON_TRONSCAN.md   # 地址验证指南
 ```
