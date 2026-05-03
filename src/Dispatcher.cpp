@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <cstring>
 #include <vector>
+#include <utility>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -19,6 +20,33 @@
 #endif
 
 namespace trc20tools {
+
+#ifdef HAVE_OPENCL
+namespace {
+
+bool collectOpenClGpus(std::vector<std::pair<cl_platform_id, cl_device_id>>& out) {
+    out.clear();
+    cl_uint numPlatforms = 0;
+    if (clGetPlatformIDs(0, nullptr, &numPlatforms) != CL_SUCCESS || numPlatforms == 0)
+        return false;
+    std::vector<cl_platform_id> platforms(numPlatforms);
+    if (clGetPlatformIDs(numPlatforms, platforms.data(), nullptr) != CL_SUCCESS)
+        return false;
+    for (cl_platform_id platform : platforms) {
+        cl_uint numDevices = 0;
+        if (clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, 0, nullptr, &numDevices) != CL_SUCCESS || numDevices == 0)
+            continue;
+        std::vector<cl_device_id> devices(numDevices);
+        if (clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, numDevices, devices.data(), nullptr) != CL_SUCCESS)
+            continue;
+        for (cl_uint d = 0; d < numDevices; ++d)
+            out.emplace_back(platform, devices[d]);
+    }
+    return !out.empty();
+}
+
+} // namespace
+#endif
 
 // 修复后的安全随机种子生成函数
 Dispatcher::Device::cl_ulong4 Dispatcher::Device::createSeed() {
@@ -683,6 +711,75 @@ void Dispatcher::Device::cleanup() {
 }
 #endif
 
+#ifdef HAVE_OPENCL
+bool Dispatcher::tryInitOpenClGpu(int deviceId, size_t threadOverride) {
+    std::vector<std::pair<cl_platform_id, cl_device_id>> gpus;
+    if (!collectOpenClGpus(gpus) || gpus.empty()) {
+        std::cerr << "No OpenCL GPU devices found" << std::endl;
+        return false;
+    }
+    if (deviceId < 0 || static_cast<size_t>(deviceId) >= gpus.size()) {
+        std::cerr << "Invalid GPU device ID " << deviceId << ". Use --list-devices; "
+                  << gpus.size() << " GPU(s) available (indices 0-" << (gpus.size() - 1) << ")" << std::endl;
+        return false;
+    }
+
+    cl_platform_id plat = gpus[static_cast<size_t>(deviceId)].first;
+    cl_device_id dev = gpus[static_cast<size_t>(deviceId)].second;
+    auto device = std::make_unique<Device>(dev);
+    bool ok = (threadOverride > 0) ? device->init(m_rule, threadOverride) : device->init(m_rule);
+    if (!ok)
+        return false;
+
+    char platName[256] = {0};
+    char devName[512] = {0};
+    char vendor[256] = {0};
+    clGetPlatformInfo(plat, CL_PLATFORM_NAME, sizeof(platName), platName, nullptr);
+    clGetDeviceInfo(dev, CL_DEVICE_NAME, sizeof(devName), devName, nullptr);
+    clGetDeviceInfo(dev, CL_DEVICE_VENDOR, sizeof(vendor), vendor, nullptr);
+
+    m_accelerationSummary = std::string("[GPU/OpenCL] device #") + std::to_string(deviceId)
+        + " | " + vendor + " " + devName + " | " + platName;
+    if (threadOverride > 0)
+        m_accelerationSummary += " | -t " + std::to_string(threadOverride);
+    else
+        m_accelerationSummary += " | batch: auto";
+
+    m_devices.push_back(std::move(device));
+    return true;
+}
+#endif
+
+int Dispatcher::listAcceleratorDevices(std::ostream& os) {
+#ifdef HAVE_OPENCL
+    std::vector<std::pair<cl_platform_id, cl_device_id>> gpus;
+    if (!collectOpenClGpus(gpus)) {
+        os << "OpenCL: failed to enumerate platforms.\n";
+        return 0;
+    }
+    if (gpus.empty()) {
+        os << "OpenCL: no GPU devices found (check drivers / GPU).\n";
+        return 0;
+    }
+    os << "OpenCL GPU devices (use -d <index>):\n";
+    for (size_t i = 0; i < gpus.size(); ++i) {
+        char pname[256] = {0};
+        char devName[512] = {0};
+        char vendor[256] = {0};
+        clGetPlatformInfo(gpus[i].first, CL_PLATFORM_NAME, sizeof(pname), pname, nullptr);
+        clGetDeviceInfo(gpus[i].second, CL_DEVICE_NAME, sizeof(devName), devName, nullptr);
+        clGetDeviceInfo(gpus[i].second, CL_DEVICE_VENDOR, sizeof(vendor), vendor, nullptr);
+        os << "  [" << i << "] " << vendor << " " << devName << "\n";
+        os << "       platform: " << pname << "\n";
+    }
+    return static_cast<int>(gpus.size());
+#else
+    os << "This executable was built without OpenCL: no GPU acceleration or device listing.\n";
+    os << "Rebuild with CMake detecting OpenCL (e.g. CUDA Toolkit headers + OpenCL.lib).\n";
+    return -1;
+#endif
+}
+
 Dispatcher::Dispatcher() : m_running(false) {
 }
 
@@ -709,46 +806,11 @@ bool Dispatcher::init(const MatchRule& rule, int deviceId) {
     m_targetCount = 1;
 
 #ifdef HAVE_OPENCL
-    cl_uint numPlatforms;
-    cl_int err = clGetPlatformIDs(0, nullptr, &numPlatforms);
-    if (err != CL_SUCCESS || numPlatforms == 0) {
-        std::cerr << "No OpenCL platforms found" << std::endl;
-        return false;
-    }
-
-    std::vector<cl_platform_id> platforms(numPlatforms);
-    err = clGetPlatformIDs(numPlatforms, platforms.data(), nullptr);
-    if (err != CL_SUCCESS) {
-        std::cerr << "Failed to get platform IDs" << std::endl;
-        return false;
-    }
-
-    cl_uint numDevices = 0;
-    for (auto platform : platforms) {
-        err = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, 0, nullptr, &numDevices);
-        if (err == CL_SUCCESS && numDevices > 0) {
-            std::vector<cl_device_id> devices(numDevices);
-            err = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, numDevices, devices.data(), nullptr);
-            if (err == CL_SUCCESS) {
-                for (size_t i = 0; i < numDevices && i < static_cast<size_t>(deviceId + 1); ++i) {
-                    if (i == static_cast<size_t>(deviceId)) {
-                        auto device = std::make_unique<Device>(devices[i]);
-                        if (device->init(m_rule)) {
-                            m_devices.push_back(std::move(device));
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    std::cerr << "No suitable GPU device found" << std::endl;
-    return false;
+    return tryInitOpenClGpu(deviceId, 0);
 #else
-    // CPU 模式：创建一个虚拟设备
     auto device = std::make_unique<Device>(nullptr);
     if (device->init(m_rule)) {
+        m_accelerationSummary = "[CPU only] Built without OpenCL — install OpenCL SDK and rebuild for GPU.";
         m_devices.push_back(std::move(device));
         return true;
     }
@@ -768,45 +830,11 @@ bool Dispatcher::init(const MatchRule& rule, int deviceId, size_t threads) {
     m_targetCount = 1;
 
 #ifdef HAVE_OPENCL
-    cl_uint numPlatforms;
-    cl_int err = clGetPlatformIDs(0, nullptr, &numPlatforms);
-    if (err != CL_SUCCESS || numPlatforms == 0) {
-        std::cerr << "No OpenCL platforms found" << std::endl;
-        return false;
-    }
-
-    std::vector<cl_platform_id> platforms(numPlatforms);
-    err = clGetPlatformIDs(numPlatforms, platforms.data(), nullptr);
-    if (err != CL_SUCCESS) {
-        std::cerr << "Failed to get platform IDs" << std::endl;
-        return false;
-    }
-
-    cl_uint numDevices = 0;
-    for (auto platform : platforms) {
-        err = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, 0, nullptr, &numDevices);
-        if (err == CL_SUCCESS && numDevices > 0) {
-            std::vector<cl_device_id> devices(numDevices);
-            err = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, numDevices, devices.data(), nullptr);
-            if (err == CL_SUCCESS) {
-                for (size_t i = 0; i < numDevices && i < static_cast<size_t>(deviceId + 1); ++i) {
-                    if (i == static_cast<size_t>(deviceId)) {
-                        auto device = std::make_unique<Device>(devices[i]);
-                        if (device->init(m_rule, threads)) {
-                            m_devices.push_back(std::move(device));
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    std::cerr << "No suitable GPU device found" << std::endl;
-    return false;
+    return tryInitOpenClGpu(deviceId, threads);
 #else
     auto device = std::make_unique<Device>(nullptr);
     if (device->init(m_rule)) {
+        m_accelerationSummary = "[CPU only] Built without OpenCL — install OpenCL SDK and rebuild for GPU.";
         m_devices.push_back(std::move(device));
         return true;
     }

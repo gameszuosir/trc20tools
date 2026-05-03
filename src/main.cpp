@@ -19,7 +19,7 @@ void signalHandler(int signal) {
 }
 
 void printUsage(const char* programName) {
-    std::cout << "TRC20 Address Generator - GPU Accelerated\n\n";
+    std::cout << "TRC20 Address Generator (OpenCL GPU when available)\n\n";
     std::cout << "Usage: " << programName << " [options]\n\n";
     std::cout << "Options:\n";
     std::cout << "  -p, --prefix <prefix>    Address prefix (e.g., T, T1, T12)\n";
@@ -27,8 +27,9 @@ void printUsage(const char* programName) {
     std::cout << "  -r, --rule <rule>        Match rule (format: prefix:suffix or prefix::pattern)\n";
     std::cout << "                           Examples: T:555555, T1:888888, T1::T12\n";
     std::cout << "  -n, --count <num>        Batch count - generate multiple addresses (default: 1)\n";
-    std::cout << "  -t, --threads <num>      GPU thread count (default: auto)\n";
-    std::cout << "  -d, --device <ID>        GPU device ID (default: 0)\n";
+    std::cout << "  -t, --threads <num>      GPU global work items hint (default: auto)\n";
+    std::cout << "  -d, --device <ID>        OpenCL GPU index (default: 0; see --list-devices)\n";
+    std::cout << "  -L, --list-devices       List OpenCL GPU devices and exit\n";
     std::cout << "  -o, --output <file>      Output file for addresses (default: trc20_addresses_<prefix>.txt)\n";
     std::cout << "  -h, --help               Show this help message\n\n";
     std::cout << "Examples:\n";
@@ -51,6 +52,7 @@ int main(int argc, char* argv[]) {
     int deviceId = 0;
     int threads = 0;
     size_t batchCount = 1;
+    bool listDevices = false;
 
     // 解析命令行参数
     for (int i = 1; i < argc; i++) {
@@ -59,6 +61,8 @@ int main(int argc, char* argv[]) {
         if (arg == "-h" || arg == "--help") {
             printUsage(argv[0]);
             return 0;
+        } else if (arg == "-L" || arg == "--list-devices") {
+            listDevices = true;
         } else if (arg == "-p" || arg == "--prefix") {
             if (i + 1 < argc) {
                 prefix = argv[++i];
@@ -113,6 +117,11 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
         }
+    }
+
+    if (listDevices) {
+        int n = Dispatcher::listAcceleratorDevices(std::cout);
+        return n < 0 ? 1 : 0;
     }
 
     // Parse match rule
@@ -180,6 +189,8 @@ int main(int argc, char* argv[]) {
         FileLogger::close();
         return 1;
     }
+
+    std::cout << "\nAcceleration: " << dispatcher.accelerationSummary() << "\n" << std::endl;
 
     std::cout << "Starting address generation..." << std::endl;
     std::cout << "Press Ctrl+C to stop\n" << std::endl;

@@ -1,0 +1,10 @@
+^H:\CODE\TRC20TOOLS\CMAKELISTS.TXT
+setlocal
+"C:\Program Files\CMake\bin\cmake.exe" -SH:/code/trc20tools -BH:/code/trc20tools/build_eval --check-stamp-file H:/code/trc20tools/build_eval/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd

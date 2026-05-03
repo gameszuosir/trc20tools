@@ -3,6 +3,7 @@
 #ifdef HAVE_OPENCL
 #include <CL/cl.h>
 #endif
+#include <iosfwd>
 #include <string>
 #include <vector>
 #include <memory>
@@ -30,7 +31,16 @@ public:
     Result getResult() const { return m_result; }
     std::vector<Result> getResults() const { return m_results; }
 
+    /** 最近一次成功 init 后的加速方式说明（GPU OpenCL 或 CPU）。 */
+    const std::string& accelerationSummary() const { return m_accelerationSummary; }
+
+    /** 列出 OpenCL GPU；若未编译 OpenCL 则打印提示并返回 -1；否则返回 GPU 数量。 */
+    static int listAcceleratorDevices(std::ostream& os);
+
 private:
+#ifdef HAVE_OPENCL
+    bool tryInitOpenClGpu(int deviceId, size_t threadOverride);
+#endif
     class Device {
     public:
 #ifdef HAVE_OPENCL
@@ -95,6 +105,7 @@ private:
 
     std::vector<std::unique_ptr<Device>> m_devices;
     std::string m_prefix;
+    std::string m_accelerationSummary;
     MatchRule m_rule;
     bool m_running;
     Result m_result;
